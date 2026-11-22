@@ -10,7 +10,7 @@ A PDF named `SummaryBill{month}.pdf` dropped in the local inbox produces one pro
 
 ## Stack
 
-Python 3.12. The existing table code is Python, and the new code stays Python so the `TMobile` items match `existing/dynamodb/uploadbill.py`.
+Python 3.11 or newer. The existing table code is Python, and the new code stays Python so the `TMobile` items match `existing/dynamodb/uploadbill.py`.
 
 New code lives in `src/fairline/`. Tests live in `tests/`. `existing/dynamodb/` stays as the reference for the table shape. It is not the new pipeline. That script divides by a fixed 12 and writes before any approval.
 
@@ -18,8 +18,8 @@ New code lives in `src/fairline/`. Tests live in `tests/`. `existing/dynamodb/` 
 | --- | --- |
 | App | `src/fairline/` |
 | Tests | `pytest` |
-| Table | DynamoDB Local from `existing/dynamodb/docker-compose.yaml`, port 8000 |
-| Bucket | MinIO from the same compose file, port 9000. Prefixes `inbox/`, `pending/`, `approved/` |
+| Table | DynamoDB Local from `existing/dynamodb/docker-compose.yaml`, host port 8001 |
+| Bucket | S3-compatible server from the same compose file, port 9000. Prefixes `inbox/`, `pending/`, `approved/` |
 | Model | OpenAI. Key in `OPENAI_API_KEY`. Model name in `OPENAI_MODEL` |
 | Mail | Files written under `outbox/`. One file per message |
 | Decisions | `python -m fairline.local`, which calls the same handlers the Lambdas will call |
@@ -34,12 +34,12 @@ Set these in the shell before a local run. The sample tests and the full month r
 OPENAI_API_KEY
 OPENAI_MODEL
 APPROVAL_TOKEN_SECRET
-DYNAMODB_ENDPOINT=http://localhost:8000
+DYNAMODB_ENDPOINT=http://localhost:8001
 S3_ENDPOINT=http://localhost:9000
 S3_BUCKET=fairline-local
 MAIL_OUTBOX=outbox
 AWS_ACCESS_KEY_ID=local
-AWS_SECRET_ACCESS_KEY=local
+AWS_SECRET_ACCESS_KEY=localsecret
 AWS_DEFAULT_REGION=us-west-2
 ```
 
@@ -52,7 +52,7 @@ docker compose -f existing/dynamodb/docker-compose.yaml up -d
 python existing/dynamodb/create-table.py
 ```
 
-`create-table.py` already points at `http://localhost:8000`. The compose file gains a MinIO service on port 9000. The bucket `fairline-local` is created by the local runner on startup.
+The compose file publishes DynamoDB Local on host port 8001 and a local S3 server on port 9000. Fairline reads `DYNAMODB_ENDPOINT`. The bucket `fairline-local` is created by the local runner on startup.
 
 The phone map for local runs is a fixture of the 11 numbers on the sample bills, loaded into local `PhoneNames` with a name, an email, and one `Primary`. Real participant emails are not required for the local outbox.
 
@@ -107,7 +107,7 @@ Write and read these items, and no others:
 
 `Summary_` and `Details_` are written only by the approve path. A failed or denied month has a `Status_` item and no `Summary_` or `Details_` items. Creating `Status_` is conditional, so a second write for the same month does not replace a marker that is already there.
 
-`store.py` uses `DYNAMODB_ENDPOINT`. The local tests set that to `http://localhost:8000`.
+`store.py` uses `DYNAMODB_ENDPOINT`. The local tests set that to `http://localhost:8001`.
 
 Check: `pytest tests/test_store.py`. The test queries local DynamoDB and shows the approved October fixture. A denied month has no `Summary_` item.
 
@@ -145,7 +145,7 @@ The decision is accepted only when `Status_{month}` is `pending` and the token i
 
 The status change is conditional on `pending`. The request that wins writes the mail. A repeat click, an approve after a deny, and a deny after an approve change nothing and write nothing. A failed participant write is tried once more immediately. If it still fails, the month stays approved and the primary gets one notice naming the addresses that failed.
 
-Check: `pytest tests/test_decision.py` against DynamoDB Local, MinIO, and `MAIL_OUTBOX`. Cover approve, deny, a second click, and one address that fails both attempts.
+Check: `pytest tests/test_decision.py` against DynamoDB Local, the local S3 server, and `MAIL_OUTBOX`. Cover approve, deny, a second click, and one address that fails both attempts.
 
 ### 6. Proposal handler
 
@@ -157,13 +157,13 @@ The map is unusable when it is empty, has more than 12 people, or has no primary
 
 `divide.py` is called with `OPENAI_API_KEY` on the sample path. The handler tests that do not need a real division pass a fake division into the handler.
 
-Check: `pytest tests/test_proposal.py` against DynamoDB Local and MinIO. Cover a passing October fixture, a difference over $1.00, a second delivery of the same object, and a second different object.
+Check: `pytest tests/test_proposal.py` against DynamoDB Local and the local S3 server. Cover a passing October fixture, a difference over $1.00, a second delivery of the same object, and a second different object.
 
 ### 7. Full month on the local stack
 
 Run this only after step 3 has passed for the current `OPENAI_MODEL`.
 
-Seed the local `PhoneNames` fixture. Copy a sample PDF into the MinIO inbox and let `python -m fairline.local watch` handle it. Read `outbox/`. Decide with `python -m fairline.local decide`.
+Seed the local `PhoneNames` fixture. Copy a sample PDF into the local inbox and let `python -m fairline.local watch` handle it. Read `outbox/`. Decide with `python -m fairline.local decide`.
 
 Check, in order:
 

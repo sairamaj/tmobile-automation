@@ -1,0 +1,33 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Fairline bill split. Local testing does not deploy this template.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 120
+    MemorySize: 512
+    Environment:
+      Variables:
+        OPENAI_MODEL: gpt-4.1
+
+Resources:
+  ProposalFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: fairline.proposal.handle_event
+      CodeUri: src
+      Description: Divide an uploaded bill and email the primary.
+
+  DecisionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: fairline.decision.handle_http
+      CodeUri: src
+      Description: Approve or deny a pending month.
+      Events:
+        Decide:
+          Type: HttpApi
+          Properties:
+            Method: ANY
+            Path: /decide

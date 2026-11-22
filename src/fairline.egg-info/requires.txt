@@ -1,0 +1,6 @@
+boto3>=1.35
+openai>=1.60
+tzdata
+
+[dev]
+pytest>=8

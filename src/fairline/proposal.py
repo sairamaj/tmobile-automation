@@ -1,0 +1,135 @@
+from datetime import datetime, timezone
+from urllib.parse import unquote_plus
+
+from fairline.aws import dynamodb_table, s3_client
+from fairline.check import Division, check_division
+from fairline.divide import divide
+from fairline.mail import Outbox, proposal_message, warning_message
+from fairline.month import deadline, month_from_filename
+from fairline.phones import load, primary_of, validate
+from fairline.settings import Settings, load_settings
+from fairline.store import create_processing, get_status, mark_failed, mark_pending
+from fairline.tokens import sign
+
+
+def handle_event(event, settings: Settings | None = None, divide_bill=None, mailer=None, now=None):
+    settings = settings or load_settings()
+    divide_bill = divide_bill or _divide
+    mailer = mailer or Outbox(settings.mail_outbox or "outbox")
+    now = now or datetime.now(timezone.utc)
+    results = []
+    for record in event.get("Records", []):
+        results.append(
+            _handle_record(record, settings, divide_bill, mailer, now)
+        )
+    return results
+
+
+def _handle_record(record, settings, divide_bill, mailer, now) -> dict:
+    bucket = record["s3"]["bucket"]["name"]
+    key = unquote_plus(record["s3"]["object"]["key"])
+    table = dynamodb_table(settings)
+    client = s3_client(settings)
+    month = month_from_filename(key)
+    people = _safe_people(table)
+    primary = primary_of(people)
+    if month is None:
+        _delete(client, bucket, key)
+        _warn(mailer, "unknown", primary, "unreadable", None)
+        return {"month": None, "status": "failed", "reason": "unreadable"}
+
+    created = create_processing(table, month, key)
+    if not created:
+        existing = get_status(table, month) or {}
+        if existing.get("SourceKey") == key:
+            return {"month": month, "status": existing.get("Status", "processing"), "reason": None}
+        _delete(client, bucket, key)
+        _warn(mailer, month, primary, "already_handled", None)
+        return {"month": month, "status": existing.get("Status"), "reason": "already_handled"}
+
+    problem = validate(people)
+    if problem:
+        mark_failed(table, month, problem)
+        _delete(client, bucket, key)
+        _warn(mailer, month, primary, problem, None)
+        return {"month": month, "status": "failed", "reason": problem}
+
+    try:
+        pdf = client.get_object(Bucket=bucket, Key=key)["Body"].read()
+        if not pdf.startswith(b"%PDF"):
+            raise UnreadableBill("file is not a PDF")
+        division = divide_bill(pdf, people, settings)
+        result = check_division(division, people)
+    except Exception as error:
+        mark_failed(table, month, "unreadable")
+        _delete(client, bucket, key)
+        _warn(mailer, month, primary, "unreadable", None)
+        print(f"{month} unreadable {_public(error)}")
+        return {"month": month, "status": "failed", "reason": "unreadable"}
+
+    if not result.ok:
+        mark_failed(table, month, result.reason)
+        _delete(client, bucket, key)
+        difference = format_difference(result.difference) if result.reason == "over_tolerance" else None
+        _warn(mailer, month, primary, result.reason, difference)
+        return {"month": month, "status": "failed", "reason": result.reason}
+
+    pending_key = f"pending/{month}/bill.pdf"
+    client.copy_object(Bucket=bucket, Key=pending_key, CopySource={"Bucket": bucket, "Key": key})
+    if key != pending_key:
+        _delete(client, bucket, key)
+    due = deadline(now)
+    mark_pending(table, month, division, people, result.difference, now, due, pending_key)
+    status = get_status(table, month)
+    breakdown = _breakdown_with_tokens(status, settings, due)
+    assert primary is not None
+    mailer.send(proposal_message(month, primary.email, breakdown, due.isoformat()))
+    print(f"{month} pending difference {breakdown['difference']}")
+    return {"month": month, "status": "pending", "reason": None}
+
+
+def _divide(pdf: bytes, people, settings: Settings) -> Division:
+    return divide(pdf, people, settings.openai_model)
+
+
+def _safe_people(table):
+    try:
+        return load(table)
+    except Exception:
+        return []
+
+
+def _warn(mailer, month, primary, reason, difference) -> None:
+    if primary is None or not primary.email:
+        print(f"{month} {reason} with no primary email")
+        return
+    mailer.send(warning_message(month, primary.email, reason, difference))
+
+
+def _delete(client, bucket, key) -> None:
+    client.delete_object(Bucket=bucket, Key=key)
+
+
+def _breakdown_with_tokens(status, settings, due) -> dict:
+    import json
+
+    breakdown = json.loads(status["Breakdown"])
+    breakdown["approve_token"] = sign(status["Type"].removeprefix("Status_"), "approve", due, settings.token_secret)
+    breakdown["deny_token"] = sign(status["Type"].removeprefix("Status_"), "deny", due, settings.token_secret)
+    return breakdown
+
+
+def format_difference(value) -> str:
+    from fairline.money import format_money
+
+    return format_money(value)
+
+
+def _public(error: Exception) -> str:
+    import os
+
+    text = str(error)
+    key = os.environ.get("OPENAI_API_KEY", "")
+    if key:
+        text = text.replace(key, "[redacted]")
+    return text
