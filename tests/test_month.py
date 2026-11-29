@@ -9,6 +9,9 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 def test_month_token_from_sample_name():
     assert month_from_filename("inbox/SummaryBillOct2025.pdf") == "Oct2025"
     assert month_from_filename(r"inbox\SummaryBillDec2025.pdf") == "Dec2025"
+    assert month_from_filename("Sep 24BillSummary.pdf") == "Sep2024"
+    assert month_from_filename(r"inbox\Sep 24BillSummary.pdf") == "Sep2024"
+    assert month_from_filename("sep 24billsummary") == "Sep2024"
 
 
 def test_other_names_are_unreadable():

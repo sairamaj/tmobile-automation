@@ -1,23 +1,86 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Fairline bill split. Local testing does not deploy this template.
+Description: Fairline bill split for one shared T-Mobile account.
+
+Parameters:
+  SesSource:
+    Type: String
+    Description: Verified SES sender address.
+  OpenAIModel:
+    Type: String
+    Default: gpt-4.1
 
 Globals:
   Function:
     Runtime: python3.12
-    Timeout: 120
-    MemorySize: 512
-    Environment:
-      Variables:
-        OPENAI_MODEL: gpt-4.1
+    Timeout: 180
+    MemorySize: 1024
+    Architectures:
+      - x86_64
 
 Resources:
+  BillBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpirePending
+            Prefix: pending/
+            Status: Enabled
+            ExpirationInDays: 30
+
+  ProposalInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ProposalFunction
+      Principal: s3.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:s3:::${BillBucket}"
+
+  FairlineApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+
   ProposalFunction:
     Type: AWS::Serverless::Function
     Properties:
       Handler: fairline.proposal.handle_event
       CodeUri: src
       Description: Divide an uploaded bill and email the primary.
+      Environment:
+        Variables:
+          S3_BUCKET: !Ref BillBucket
+          OPENAI_MODEL: !Ref OpenAIModel
+          OPENAI_SECRET_ID: fairline/openai
+          APPROVAL_TOKEN_SECRET_ID: fairline/approval-token
+          SES_SOURCE: !Ref SesSource
+          DECISION_BASE_URL: !Sub "https://${FairlineApi}.execute-api.${AWS::Region}.amazonaws.com/decide"
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: TMobile
+        - S3CrudPolicy:
+            BucketName: !Ref BillBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+                - ses:SendRawEmail
+              Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SesSource}"
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource:
+                - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:fairline/openai*"
+                - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:fairline/approval-token*"
 
   DecisionFunction:
     Type: AWS::Serverless::Function
@@ -25,9 +88,37 @@ Resources:
       Handler: fairline.decision.handle_http
       CodeUri: src
       Description: Approve or deny a pending month.
+      Environment:
+        Variables:
+          S3_BUCKET: !Ref BillBucket
+          APPROVAL_TOKEN_SECRET_ID: fairline/approval-token
+          SES_SOURCE: !Ref SesSource
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: TMobile
+        - S3CrudPolicy:
+            BucketName: !Ref BillBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+                - ses:SendRawEmail
+              Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SesSource}"
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:fairline/approval-token*"
       Events:
         Decide:
           Type: HttpApi
           Properties:
+            ApiId: !Ref FairlineApi
             Method: ANY
             Path: /decide
+
+Outputs:
+  BucketName:
+    Description: Upload SummaryBill{month}.pdf to inbox/ in this bucket.
+    Value: !Ref BillBucket
+  DecisionUrl:
+    Description: Approve and deny links use this base URL.
+    Value: !Sub "https://${FairlineApi}.execute-api.${AWS::Region}.amazonaws.com/decide"

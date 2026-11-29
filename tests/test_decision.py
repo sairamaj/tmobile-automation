@@ -60,7 +60,7 @@ def test_approve_writes_items_and_a_second_click_does_not_send(stack, clear_samp
     summary = list_summaries(table, "Oct2025")[0]
     assert summary["Total"] == "398.98"
     participants = [message for message in mailer.sent if message.kind == "participant"]
-    assert {message.to for message in participants} == {row[2] for row in __import__("fairline.phones", fromlist=["LOCAL_FIXTURE"]).LOCAL_FIXTURE}
+    assert {message.to for message in participants} == {row[2] for row in __import__("fairline.phones", fromlist=["SAMPLE_FIXTURE"]).SAMPLE_FIXTURE}
     own = next(message for message in participants if message.to == "primary@example.com")
     assert "(971) 336-6819" not in own.body
     sent_after = len(mailer.sent)

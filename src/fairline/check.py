@@ -34,12 +34,49 @@ class PersonSplit:
 
 @dataclass
 class NaLine:
-    description: str
-    amount: object
     phone: str = ""
+    equipment: object = "0.00"
+    services: object = "0.00"
+    one_time: object = "0.00"
+    share: object = "0.00"
+    total: object = "0.00"
+    lines: list[ChargeLine] = field(default_factory=list)
+    description: str = ""
 
     def __post_init__(self) -> None:
-        self.amount = money(self.amount)
+        self.equipment = money(self.equipment)
+        self.services = money(self.services)
+        self.one_time = money(self.one_time)
+        self.share = money(self.share)
+        self.total = money(self.total)
+        self.lines = list(self.lines)
+
+
+def na_line_from_payload(item: dict) -> NaLine:
+    charge_lines = [
+        ChargeLine(line["description"], line["amount"]) for line in item.get("lines", [])
+    ]
+    if any(key in item for key in ("equipment", "services", "one_time", "total")):
+        return NaLine(
+            phone=item.get("phone", ""),
+            equipment=item.get("equipment", "0.00"),
+            services=item.get("services", "0.00"),
+            one_time=item.get("one_time", "0.00"),
+            share=item.get("share", "0.00"),
+            total=item.get("total", "0.00"),
+            lines=charge_lines,
+            description=item.get("description", ""),
+        )
+    amount = item.get("amount", "0.00")
+    description = item.get("description", "")
+    if description and not charge_lines:
+        charge_lines = [ChargeLine(description, amount)]
+    return NaLine(
+        phone=item.get("phone", ""),
+        total=amount,
+        lines=charge_lines,
+        description=description,
+    )
 
 
 @dataclass
@@ -65,6 +102,7 @@ class CheckResult:
     ok: bool
     reason: str | None
     difference: object
+    detail: str = ""
 
     def __post_init__(self) -> None:
         self.difference = money(self.difference)
@@ -73,7 +111,7 @@ class CheckResult:
 def na_total(division: Division):
     total = money(0)
     for line in division.na:
-        total += line.amount
+        total += line.total
     return money(total)
 
 
@@ -83,17 +121,33 @@ def check_division(division: Division, people: list[Person]) -> CheckResult:
     for split in division.people:
         key = digits(split.phone)
         if len(key) != 10 or key not in expected or key in seen:
-            return CheckResult(False, "unreadable", _difference(division))
+            return _unreadable(division, f"phone {split.phone} is not in the phone list once")
         seen[key] = split
     if set(seen) != expected:
-        return CheckResult(False, "unreadable", _difference(division))
+        missing = sorted(expected - set(seen))
+        return _unreadable(division, "missing " + ", ".join(missing))
+    seen_na: set[str] = set()
+    for line in division.na:
+        key = digits(line.phone)
+        if not key:
+            if line.share != money(0):
+                return _unreadable(division, "a charge with no phone was given a share")
+            continue
+        if len(key) != 10 or key in expected or key in seen_na:
+            return _unreadable(division, f"phone {line.phone} could not be placed")
+        seen_na.add(key)
     shares = {split.share for split in seen.values()}
+    shares.update(line.share for line in division.na if digits(line.phone))
     if len(shares) != 1:
-        return CheckResult(False, "unreadable", _difference(division))
+        return _unreadable(division, "shares are not equal")
     difference = _difference(division)
     if abs(difference) > TOLERANCE:
         return CheckResult(False, "over_tolerance", difference)
     return CheckResult(True, None, difference)
+
+
+def _unreadable(division: Division, detail: str) -> CheckResult:
+    return CheckResult(False, "unreadable", _difference(division), detail)
 
 
 def _difference(division: Division):

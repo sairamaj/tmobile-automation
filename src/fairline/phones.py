@@ -2,18 +2,23 @@ from dataclasses import dataclass
 
 from boto3.dynamodb.conditions import Key
 
-LOCAL_FIXTURE = [
-    ("Primary", "(503) 333-8192", "primary@example.com", True),
-    ("Line 2", "(971) 336-6813", "line2@example.com", False),
-    ("Line 3", "(503) 901-4088", "line3@example.com", False),
-    ("Line 4", "(971) 336-6819", "line4@example.com", False),
-    ("Line 5", "(503) 332-1774", "line5@example.com", False),
-    ("Line 6", "(971) 901-8671", "line6@example.com", False),
+SAMPLE_FIXTURE = [
+    ("Jai", "(503) 333-8192", "primary@example.com", True),
+    ("Sou", "(971) 336-6813", "line2@example.com", False),
+    ("Praj", "(503) 901-4088", "line3@example.com", False),
+    ("Nee", "(971) 336-6819", "line4@example.com", False),
+    ("Nal", "(503) 332-1774", "line5@example.com", False),
+    ("Pra", "(971) 901-8671", "line6@example.com", False),
     ("Line 7", "(971) 340-5485", "line7@example.com", False),
-    ("Line 8", "(971) 706-1998", "line8@example.com", False),
-    ("Line 9", "(503) 442-2175", "line9@example.com", False),
-    ("Line 10", "(971) 336-6816", "line10@example.com", False),
-    ("Line 11", "(971) 678-2090", "line11@example.com", False),
+    ("Him", "(971) 706-1998", "line8@example.com", False),
+    ("Sru", "(503) 442-2175", "line9@example.com", False),
+    ("Sri", "(971) 336-6816", "line10@example.com", False),
+    ("Sai", "(971) 678-2090", "line11@example.com", False),
+]
+
+LOCAL_FIXTURE = [
+    *SAMPLE_FIXTURE,
+    ("Line 12", "(503) 533-8673", "line12@example.com", False),
 ]
 
 

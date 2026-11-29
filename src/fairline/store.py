@@ -4,7 +4,7 @@ from datetime import datetime
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from fairline.check import ChargeLine, Division, NaLine, PersonSplit
+from fairline.check import ChargeLine, Division, NaLine, PersonSplit, na_line_from_payload
 from fairline.money import format_money, money
 from fairline.phones import Person, digits
 
@@ -186,6 +186,27 @@ def clear_month(table, month: str) -> None:
         table.delete_item(Key={"Name": "Bills", "Type": f"{kind}{month}"})
 
 
+def _dump_na(line: NaLine) -> dict:
+    payload = {
+        "phone": line.phone,
+        "equipment": format_money(line.equipment),
+        "services": format_money(line.services),
+        "one_time": format_money(line.one_time),
+        "share": format_money(line.share),
+        "total": format_money(line.total),
+        "lines": [
+            {
+                "description": item.description,
+                "amount": format_money(item.amount),
+            }
+            for item in line.lines
+        ],
+    }
+    if line.description:
+        payload["description"] = line.description
+    return payload
+
+
 def dump_breakdown(division: Division, people: list[Person], difference) -> str:
     by_key = {person.key: person for person in people}
     payload = {
@@ -197,14 +218,7 @@ def dump_breakdown(division: Division, people: list[Person], difference) -> str:
             key: format_money(value) for key, value in division.categories.items()
         },
         "people": [],
-        "na": [
-            {
-                "description": line.description,
-                "amount": format_money(line.amount),
-                "phone": line.phone,
-            }
-            for line in division.na
-        ],
+        "na": [_dump_na(line) for line in division.na],
     }
     for split in division.people:
         person = by_key[digits(split.phone)]
@@ -255,10 +269,7 @@ def division_from_breakdown(payload: dict) -> Division:
                 ],
             )
         )
-    na = [
-        NaLine(line["description"], line["amount"], line.get("phone", ""))
-        for line in payload.get("na", [])
-    ]
+    na = [na_line_from_payload(line) for line in payload.get("na", [])]
     return Division(
         bill_total=payload["bill_total"],
         shared_pool=payload["shared_pool"],

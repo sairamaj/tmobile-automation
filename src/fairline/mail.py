@@ -1,6 +1,11 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+import boto3
+
+from fairline.money import format_money, money
+from fairline.settings import Settings
+
 
 @dataclass
 class Message:
@@ -25,41 +30,69 @@ class Outbox:
         )
 
 
-def proposal_message(month: str, to: str, breakdown: dict, due: str) -> Message:
+class SesMailer:
+    def __init__(self, source: str, region: str) -> None:
+        self.source = source
+        self.client = boto3.client("ses", region_name=region)
+
+    def send(self, message: Message) -> None:
+        self.client.send_email(
+            Source=self.source,
+            Destination={"ToAddresses": [message.to]},
+            Message={
+                "Subject": {"Data": message.subject, "Charset": "UTF-8"},
+                "Body": {"Text": {"Data": message.body, "Charset": "UTF-8"}},
+            },
+        )
+
+
+def default_mailer(settings: Settings):
+    if settings.mail_outbox:
+        return Outbox(settings.mail_outbox)
+    if not settings.ses_source:
+        raise RuntimeError("Set MAIL_OUTBOX or SES_SOURCE")
+    return SesMailer(settings.ses_source, settings.region)
+
+
+def proposal_message(
+    month: str,
+    to: str,
+    breakdown: dict,
+    due: str,
+    approve_url: str = "",
+    deny_url: str = "",
+) -> Message:
     lines = [
         f"Fairline proposal {month}",
-        f"Bill total: {breakdown['bill_total']}",
+        f"T-Mobile total: {breakdown['bill_total']} | Grand total: {_distribution_total(breakdown)}",
         f"Shared pool: {breakdown['shared_pool']}",
         f"Share: {breakdown['share']}",
         f"Difference: {breakdown['difference']}",
         f"Deadline: {due}",
         "",
-        "Phone | Equipment | Services | One-time | Share | Total",
+        "Name | Phone | Equipment | Services | One-time | Share | Total",
     ]
     for person in breakdown["people"]:
+        lines.append(_split_row(person.get("name", ""), person["phone"], person))
+    missing = [item for item in breakdown.get("na") or [] if not _blank_unmatched(item)]
+    for item in missing:
+        lines.append(_split_row("", _missing_phone(item), item))
+    if missing:
         lines.append(
-            " | ".join(
-                [
-                    person["phone"],
-                    person["equipment"],
-                    person["services"],
-                    person["one_time"],
-                    person["share"],
-                    person["total"],
-                ]
-            )
+            "Add each number marked not in phone list so that person can be emailed. "
+            "This split already gives that number the same share."
         )
     lines.append("")
-    lines.append("NA")
-    if breakdown["na"]:
-        for item in breakdown["na"]:
-            phone = item["phone"] or "no phone"
-            lines.append(f"{phone} | {item['description']} | {item['amount']}")
-    else:
-        lines.append("(none)")
+    lines.append(
+        f"Grand total: {_distribution_total(breakdown)} | T-Mobile total: {breakdown['bill_total']}"
+    )
     lines.append("")
     lines.append(f"Approve token: {breakdown['approve_token']}")
     lines.append(f"Deny token: {breakdown['deny_token']}")
+    if approve_url:
+        lines.append(f"Approve: {approve_url}")
+    if deny_url:
+        lines.append(f"Deny: {deny_url}")
     lines.append(f"Local approve: python -m fairline.local decide approve {month}")
     lines.append(f"Local deny: python -m fairline.local decide deny {month}")
     return Message(
@@ -68,6 +101,48 @@ def proposal_message(month: str, to: str, breakdown: dict, due: str) -> Message:
         subject=f"Fairline proposal {month}",
         body="\n".join(lines),
         month=month,
+    )
+
+
+def _distribution_total(breakdown: dict) -> str:
+    total = money(0)
+    for person in breakdown.get("people", []):
+        total += money(person["total"])
+    for item in breakdown.get("na") or []:
+        if _blank_unmatched(item):
+            continue
+        total += money(item["total"] if "total" in item else item.get("amount", "0.00"))
+    return format_money(total)
+
+
+def _blank_unmatched(item: dict) -> bool:
+    if (item.get("phone") or "").strip():
+        return False
+    fields = ("equipment", "services", "one_time", "share", "total", "amount")
+    if any(money(item.get(field) or 0) for field in fields):
+        return False
+    return not any(money(line.get("amount") or 0) for line in item.get("lines") or [])
+
+
+def _missing_phone(item: dict) -> str:
+    phone = item.get("phone") or "no phone"
+    label = f"{phone} (not in phone list)"
+    if item.get("description") and "equipment" not in item:
+        return f"{label}: {item['description']}"
+    return label
+
+
+def _split_row(name: str, phone: str, item: dict, share: str | None = None) -> str:
+    return " | ".join(
+        [
+            name,
+            phone,
+            format_money(item.get("equipment", "0.00")),
+            format_money(item.get("services", "0.00")),
+            format_money(item.get("one_time", "0.00")),
+            share if share is not None else format_money(item.get("share", "0.00")),
+            format_money(item["total"] if "total" in item else item.get("amount", "0.00")),
+        ]
     )
 
 

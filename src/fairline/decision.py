@@ -3,9 +3,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fairline.aws import dynamodb_table, s3_client
-from fairline.mail import Message, Outbox, notice_message, participant_message
+from fairline.mail import Message, default_mailer, notice_message, participant_message
 from fairline.phones import load, primary_of
-from fairline.settings import Settings, load_settings
+from fairline.settings import Settings, load_settings, resolve_runtime_secrets
 from fairline.store import get_status, mark_approved, mark_denied, write_bill_items
 from fairline.tokens import InvalidToken, verify
 
@@ -18,8 +18,9 @@ class DecisionResult:
 
 
 def apply_decision(month, action, token, settings: Settings | None = None, mailer=None, now=None):
-    settings = settings or load_settings()
-    mailer = mailer or Outbox(settings.mail_outbox or "outbox")
+    if settings is None:
+        settings = resolve_runtime_secrets(load_settings())
+    mailer = mailer or default_mailer(settings)
     now = now or datetime.now(timezone.utc)
     try:
         claims = verify(token, settings.token_secret, now)

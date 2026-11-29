@@ -1,6 +1,8 @@
 .venv/
+.aws-sam/
 __pycache__/
 .pytest_cache/
 *.pyc
 outbox/
 existing/dynamodb/docker/
+samples/*.pdf

@@ -1,0 +1,12 @@
+version = 0.1
+
+[default.build.parameters]
+template = "template.yaml"
+
+[default.deploy.parameters]
+stack_name = "fairline"
+region = "us-west-2"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+resolve_s3 = true
+disable_rollback = false

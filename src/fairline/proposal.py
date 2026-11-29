@@ -1,21 +1,23 @@
 from datetime import datetime, timezone
-from urllib.parse import unquote_plus
+from urllib.parse import quote, unquote_plus
 
 from fairline.aws import dynamodb_table, s3_client
 from fairline.check import Division, check_division
 from fairline.divide import divide
-from fairline.mail import Outbox, proposal_message, warning_message
+from fairline.mail import default_mailer, proposal_message, warning_message
 from fairline.month import deadline, month_from_filename
 from fairline.phones import load, primary_of, validate
-from fairline.settings import Settings, load_settings
+from fairline.settings import Settings, load_settings, resolve_runtime_secrets
 from fairline.store import create_processing, get_status, mark_failed, mark_pending
+from fairline.summary import bill_text, include_unlisted_phones
 from fairline.tokens import sign
 
 
 def handle_event(event, settings: Settings | None = None, divide_bill=None, mailer=None, now=None):
-    settings = settings or load_settings()
+    if settings is None:
+        settings = resolve_runtime_secrets(load_settings())
     divide_bill = divide_bill or _divide
-    mailer = mailer or Outbox(settings.mail_outbox or "outbox")
+    mailer = mailer or default_mailer(settings)
     now = now or datetime.now(timezone.utc)
     results = []
     for record in event.get("Records", []):
@@ -59,6 +61,10 @@ def _handle_record(record, settings, divide_bill, mailer, now) -> dict:
         if not pdf.startswith(b"%PDF"):
             raise UnreadableBill("file is not a PDF")
         division = divide_bill(pdf, people, settings)
+        try:
+            include_unlisted_phones(division, people, bill_text(pdf))
+        except Exception as error:
+            print(f"{month} could not read bill phones {_public(error)}")
         result = check_division(division, people)
     except Exception as error:
         mark_failed(table, month, "unreadable")
@@ -70,8 +76,12 @@ def _handle_record(record, settings, divide_bill, mailer, now) -> dict:
     if not result.ok:
         mark_failed(table, month, result.reason)
         _delete(client, bucket, key)
+        shown = result.reason
+        if result.detail:
+            shown = f"{result.reason}: {result.detail}"
+            print(f"{month} {shown}")
         difference = format_difference(result.difference) if result.reason == "over_tolerance" else None
-        _warn(mailer, month, primary, result.reason, difference)
+        _warn(mailer, month, primary, shown, difference)
         return {"month": month, "status": "failed", "reason": result.reason}
 
     pending_key = f"pending/{month}/bill.pdf"
@@ -82,10 +92,35 @@ def _handle_record(record, settings, divide_bill, mailer, now) -> dict:
     mark_pending(table, month, division, people, result.difference, now, due, pending_key)
     status = get_status(table, month)
     breakdown = _breakdown_with_tokens(status, settings, due)
-    assert primary is not None
-    mailer.send(proposal_message(month, primary.email, breakdown, due.isoformat()))
+    if primary is None:
+        print(f"{month} pending with no primary email")
+        return {"month": month, "status": "pending", "reason": None}
+    approve_url, deny_url = _decision_urls(settings, month, breakdown)
+    mailer.send(
+        proposal_message(
+            month,
+            primary.email,
+            breakdown,
+            due.isoformat(),
+            approve_url,
+            deny_url,
+        )
+    )
     print(f"{month} pending difference {breakdown['difference']}")
     return {"month": month, "status": "pending", "reason": None}
+
+
+def _decision_urls(settings: Settings, month: str, breakdown: dict) -> tuple[str, str]:
+    base = (settings.decision_base_url or "").rstrip("/")
+    if not base:
+        return "", ""
+    approve = quote(breakdown["approve_token"], safe="")
+    deny = quote(breakdown["deny_token"], safe="")
+    month_q = quote(month, safe="")
+    return (
+        f"{base}?month={month_q}&action=approve&token={approve}",
+        f"{base}?month={month_q}&action=deny&token={deny}",
+    )
 
 
 def _divide(pdf: bytes, people, settings: Settings) -> Division:

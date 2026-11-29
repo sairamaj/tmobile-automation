@@ -6,7 +6,7 @@ import pytest
 from fairline.check import check_division
 from fairline.divide import divide
 from fairline.money import money
-from fairline.phones import LOCAL_FIXTURE, Person
+from fairline.phones import SAMPLE_FIXTURE, Person
 from tests.expected_bills import load_expected
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +20,7 @@ SAMPLES = {
 @pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="Set OPENAI_API_KEY to divide the sample bills")
 @pytest.mark.parametrize("month", ["Oct2025", "Nov2025", "Dec2025"])
 def test_sample_matches_expected(month):
-    people = [Person(name, phone, email, primary) for name, phone, email, primary in LOCAL_FIXTURE]
+    people = [Person(name, phone, email, primary) for name, phone, email, primary in SAMPLE_FIXTURE]
     expected = load_expected()[month]
     division = divide(SAMPLES[month].read_bytes(), people)
     result = check_division(division, people)

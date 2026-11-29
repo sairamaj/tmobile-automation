@@ -4,7 +4,7 @@ import socket
 import pytest
 
 from fairline.aws import ensure_bucket, ensure_table
-from fairline.phones import LOCAL_FIXTURE, replace_all
+from fairline.phones import SAMPLE_FIXTURE, replace_all
 from fairline.settings import load_settings
 from fairline.store import clear_month
 
@@ -32,7 +32,7 @@ def stack(tmp_path):
     settings = load_settings()
     ensure_table(settings)
     ensure_bucket(settings)
-    replace_all(ensure_table_table(settings), LOCAL_FIXTURE)
+    replace_all(ensure_table_table(settings), SAMPLE_FIXTURE)
     yield settings
 
 

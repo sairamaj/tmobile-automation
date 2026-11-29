@@ -4,7 +4,7 @@ import os
 
 from openai import OpenAI
 
-from fairline.check import ChargeLine, Division, NaLine, PersonSplit
+from fairline.check import ChargeLine, Division, PersonSplit, na_line_from_payload
 from fairline.phones import Person
 
 RULES = """
@@ -16,15 +16,23 @@ Do not add usage details that the bill says are for information only.
 The shared pool is the Plans total in that table, including the Account row.
 Taxes and fees inside Plans are already in that total.
 The Account row is not a person.
-Divide the shared pool by the number of people in the list you are given.
+Every phone printed in THIS BILL SUMMARY must appear once.
+A listed phone goes in people. Any other phone goes in NA.
+Do not drop a phone because it is missing from the list.
+Do not put an unlisted phone in people.
+Divide the shared pool by every listed person plus every NA phone.
 Round half a cent away from zero to the nearest cent.
-Give every person that same share, including a person with no personal charges
-and a line the bill marks removed.
+Give every listed person and every NA phone that same share, including a
+person with no personal charges, a line the bill marks removed, and a new
+phone that is not in the list.
+A charge with no phone goes to NA and does not receive a share. Use "" for
+that phone. Its share is 0.00.
 Equipment, Services, and One-time charges stay on the phone in that row.
 Those figures are already net of device promotions.
 An international roaming charge printed as a one-time charge stays on that phone.
-A personal charge with no phone, or a phone that is not in the list, goes to NA.
-A person's total is equipment + services + one-time + share.
+Each NA entry is one phone, with the same Equipment, Services, and One-time
+figures as a listed phone. Copy the phone as printed on the bill.
+A total is equipment + services + one-time + share.
 bill_total is the bill TOTAL DUE.
 Money fields are decimal strings with two digits, such as "21.89".
 Use "0.00" for a category that is not on the bill.
@@ -101,11 +109,26 @@ SCHEMA = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["description", "amount", "phone"],
+                "required": ["phone", "equipment", "services", "one_time", "share", "lines", "total"],
                 "properties": {
-                    "description": {"type": "string"},
-                    "amount": {"type": "string"},
                     "phone": {"type": "string"},
+                    "equipment": {"type": "string"},
+                    "services": {"type": "string"},
+                    "one_time": {"type": "string"},
+                    "share": {"type": "string"},
+                    "total": {"type": "string"},
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["description", "amount"],
+                            "properties": {
+                                "description": {"type": "string"},
+                                "amount": {"type": "string"},
+                            },
+                        },
+                    },
                 },
             },
         },
@@ -176,10 +199,7 @@ def division_from_payload(payload: dict) -> Division:
         )
         for item in payload["people"]
     ]
-    na = [
-        NaLine(item["description"], item["amount"], item.get("phone", ""))
-        for item in payload.get("na", [])
-    ]
+    na = [na_line_from_payload(item) for item in payload.get("na", [])]
     return Division(
         bill_total=payload["bill_total"],
         shared_pool=payload["shared_pool"],

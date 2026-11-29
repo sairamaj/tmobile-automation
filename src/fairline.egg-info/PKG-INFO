@@ -4,6 +4,7 @@ Version: 0.1.0
 Requires-Python: >=3.11
 Requires-Dist: boto3>=1.35
 Requires-Dist: openai>=1.60
+Requires-Dist: pypdf>=5
 Requires-Dist: tzdata
 Provides-Extra: dev
 Requires-Dist: pytest>=8; extra == "dev"

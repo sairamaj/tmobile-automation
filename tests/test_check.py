@@ -1,11 +1,11 @@
-from fairline.check import CheckResult, Division, PersonSplit, check_division
+from fairline.check import CheckResult, Division, NaLine, PersonSplit, check_division
 from fairline.money import money
-from fairline.phones import LOCAL_FIXTURE, Person
+from fairline.phones import SAMPLE_FIXTURE, Person
 from tests.expected_bills import as_division, load_expected
 
 
 def people():
-    return [Person(name, phone, email, primary) for name, phone, email, primary in LOCAL_FIXTURE]
+    return [Person(name, phone, email, primary) for name, phone, email, primary in SAMPLE_FIXTURE]
 
 
 def test_october_expected_split_passes():
@@ -36,6 +36,27 @@ def test_five_cents_passes_and_one_dollar_one_cent_fails():
     over = _shift(base, money("-1.06"))
     result = check_division(over, people())
     assert result == CheckResult(False, "over_tolerance", money("1.01"))
+
+
+def test_missing_phone_shares_and_a_known_phone_does_not():
+    base = as_division(load_expected()["Oct2025"])
+    base.people[0].total -= base.share
+    base.na.append(
+        NaLine(
+            phone="(503) 555-0199",
+            equipment="0.00",
+            services="0.00",
+            one_time="0.00",
+            share=base.share,
+            total=base.share,
+        )
+    )
+    assert check_division(base, people()).ok
+    base.na[0].share = money(0)
+    assert check_division(base, people()).reason == "unreadable"
+    base.na[0].share = base.share
+    base.na[0].phone = base.people[1].phone
+    assert check_division(base, people()).reason == "unreadable"
 
 
 def test_unequal_shares_are_unreadable():

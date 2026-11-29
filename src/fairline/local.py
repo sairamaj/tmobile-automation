@@ -40,7 +40,8 @@ def main(argv=None) -> None:
         return
     if args.command == "seed":
         replace_all(dynamodb_table(settings), LOCAL_FIXTURE)
-        print("seeded 11 people, primary primary@example.com")
+        primary = next(row for row in LOCAL_FIXTURE if row[3])
+        print(f"seeded {len(LOCAL_FIXTURE)} people, primary {primary[0]} {primary[2]}")
         return
     if args.command == "put":
         _put(settings, args.pdf, args.key)
