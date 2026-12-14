@@ -4,6 +4,48 @@ Fairline reads a T-Mobile summary bill, splits the Plans total across the people
 
 The local run uses DynamoDB Local, a local S3 server, and an outbox folder. It does not sign in to T-Mobile, and it does not write to the real AWS table.
 
+## Architecture
+
+The primary downloads the summary PDF from T-Mobile and uploads `SummaryBill{month}.pdf` to `inbox/`. A new object there starts the proposal function. That function reads `PhoneNames` from the `TMobile` table, asks OpenAI to divide the bill, and checks the division. The proposal email links to `/decide`. Opening the link does not approve or deny. The button does. Approval writes `Summary_{month}` and one `Details_{month}_` item per phone, keeps the PDF under `approved/`, and emails each person their own split.
+
+```mermaid
+flowchart TD
+  primary["Primary"]
+  participants["Participants"]
+  tmobile["T-Mobile"]
+  openai["OpenAI"]
+  ses["Amazon SES"]
+
+  subgraph aws ["AWS us-west-2"]
+    inbox["S3 inbox/"]
+    files["S3 pending/ and approved/"]
+    table[("DynamoDB TMobile")]
+    secrets["Secrets Manager"]
+    proposal["Proposal function"]
+    api["HTTP API /decide"]
+    decision["Decision function"]
+  end
+
+  tmobile -->|"summary PDF"| primary
+  primary -->|"SummaryBill{month}.pdf"| inbox
+  inbox -->|"object created"| proposal
+  proposal -->|"PDF, phone map, split rules"| openai
+  proposal -->|"read PhoneNames, write Status"| table
+  proposal -->|"API key and token secret"| secrets
+  proposal -->|"move the PDF to pending/"| files
+  proposal -->|"proposal or warning"| ses
+  primary -->|"link, then the button"| api
+  api --> decision
+  decision -->|"token secret"| secrets
+  decision -->|"Status, Summary, and Details"| table
+  decision -->|"keep or delete the PDF"| files
+  decision -->|"each person's split"| ses
+  ses -->|"proposal, warning, and own split"| primary
+  ses -->|"own split"| participants
+```
+
+`python -m fairline.local` runs the same proposal and decision functions. DynamoDB Local, the local S3 server, and `outbox/` stand in for the table, the bucket, and SES.
+
 ## Local testing
 
 Python 3.11 or newer, Docker, and an OpenAI API key for the sample-bill check.
@@ -34,14 +76,14 @@ $env:AWS_DEFAULT_REGION = "us-west-2"
 
 The local CLI sets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to the local pair when the S3 endpoint is on this machine. The local S3 server does not use those values as a login.
 
-Prepare the local table and the 11 sample lines. `init` and `seed` refuse to run unless `DYNAMODB_ENDPOINT` and `S3_ENDPOINT` are set.
+Prepare the local table and the phone map. `init` and `seed` refuse to run unless `DYNAMODB_ENDPOINT` and `S3_ENDPOINT` are set.
 
 ```powershell
 python -m fairline.local init
 python -m fairline.local seed
 ```
 
-`seed` replaces every `PhoneNames` row on the local table with the 11 numbers from the sample bills. One of them is `primary@example.com`.
+`seed` reads `phones.csv` and replaces every `PhoneNames` row on the local table. One row is the primary. `once` and `Test-Pdf.ps1` load that same file before they read the inbox, so a number added there is a person on the next proposal and can be emailed after approval. The deployed functions never read that file. They load `PhoneNames` from DynamoDB.
 
 ### Unit tests
 
@@ -122,7 +164,7 @@ Use a real profile after that, for example `$env:AWS_PROFILE = "fairline"`.
 
 That address, or its whole domain, has to be a verified identity in Amazon SES in `us-west-2`. The script stops when the verification status is not `Success`. Move the account out of the SES sandbox as well. Mail from the sandbox only reaches other verified addresses. The functions are allowed to send only as this identity.
 
-`PhoneNames` on the real table needs one row per line: `Phone`, `Email`, and exactly one `Primary`. Names are the sort key, so they have to be unique. Match phones on the last 10 digits. Do not run `python -m fairline.local seed` against AWS. That command replaces every `PhoneNames` row with the sample addresses.
+`PhoneNames` on the real table needs one row per line: `Phone`, `Email`, and exactly one `Primary`. Names are the sort key, so they have to be unique. Match phones on the last 10 digits. Do not run `python -m fairline.local seed` against AWS. That command replaces every `PhoneNames` row with the addresses in `phones.csv`.
 
 ### What the script does
 

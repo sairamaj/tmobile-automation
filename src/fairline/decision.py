@@ -1,3 +1,4 @@
+import base64
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -5,7 +6,7 @@ from datetime import datetime, timezone
 from fairline.aws import dynamodb_table, s3_client
 from fairline.mail import Message, default_mailer, notice_message, participant_message
 from fairline.phones import load, primary_of
-from fairline.settings import Settings, load_settings, resolve_runtime_secrets
+from fairline.settings import Settings, ensure_settings
 from fairline.store import get_status, mark_approved, mark_denied, write_bill_items
 from fairline.tokens import InvalidToken, verify
 
@@ -18,8 +19,7 @@ class DecisionResult:
 
 
 def apply_decision(month, action, token, settings: Settings | None = None, mailer=None, now=None):
-    if settings is None:
-        settings = resolve_runtime_secrets(load_settings())
+    settings = ensure_settings(settings)
     mailer = mailer or default_mailer(settings)
     now = now or datetime.now(timezone.utc)
     try:
@@ -83,7 +83,7 @@ def handle_http(event, settings: Settings | None = None, mailer=None, now=None):
         )
         return {"statusCode": 200, "headers": {"content-type": "text/html"}, "body": body}
     if method == "POST":
-        fields = _form(event.get("body") or "")
+        fields = _form(_request_body(event))
         result = apply_decision(
             fields.get("month", ""),
             fields.get("action", ""),
@@ -143,6 +143,17 @@ def _safe_people(table):
         return load(table)
     except Exception:
         return []
+
+
+def _request_body(event) -> str:
+    # HTTP API base64-encodes application/x-www-form-urlencoded bodies.
+    raw = event.get("body") or ""
+    if not event.get("isBase64Encoded") or not raw:
+        return raw
+    try:
+        return base64.b64decode(raw).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return ""
 
 
 def _form(body: str) -> dict[str, str]:

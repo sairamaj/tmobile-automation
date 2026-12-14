@@ -49,6 +49,19 @@ def summary_personal_charges(text: str) -> dict[str, SummaryCharge]:
     return found
 
 
+def summary_account(text: str):
+    if "THIS BILL SUMMARY" not in text:
+        return None
+    section = text.split("THIS BILL SUMMARY", 1)[1].split("DETAILED CHARGES", 1)[0]
+    for line in section.splitlines():
+        if not line.strip().startswith("Account"):
+            continue
+        parts = _AMOUNT.findall(line)
+        if parts:
+            return _amount(parts[0])
+    return None
+
+
 def include_unlisted_phones(division: Division, people: list[Person], text: str) -> None:
     known = {person.key: person for person in people}
     charges = summary_personal_charges(text)
@@ -89,12 +102,14 @@ def include_unlisted_phones(division: Division, people: list[Person], text: str)
             total=0,
         )
     present = set(listed)
+    account = summary_account(text)
     final_na: list[NaLine] = []
     seen_na: set[str] = set()
     for line in kept_na:
         key = digits(line.phone)
         if not key:
-            if _na_has_charge(line):
+            # The Account row is already inside the shared pool.
+            if _na_has_charge(line) and line.total != account:
                 final_na.append(line)
             continue
         if len(key) != 10 or key in seen_na or key in present:
@@ -114,20 +129,52 @@ def include_unlisted_phones(division: Division, people: list[Person], text: str)
             )
         )
         present.add(key)
+    # The bill summary decides who shares. A saved number that is not printed
+    # there keeps a row so the phone list still checks, with no charges and no share.
+    on_bill = set(charges)
+    if on_bill:
+        for key, split in listed.items():
+            row = charges.get(key)
+            if row is None:
+                split.equipment = money(0)
+                split.services = money(0)
+                split.one_time = money(0)
+                split.lines = []
+                continue
+            split.phone = row.phone
+            split.equipment = row.equipment
+            split.services = row.services
+            split.one_time = row.one_time
+        final_na = [
+            line
+            for line in final_na
+            if not digits(line.phone) or digits(line.phone) in on_bill
+        ]
     phone_na = [line for line in final_na if len(digits(line.phone)) == 10]
-    count = len(listed) + len(phone_na)
+    if on_bill:
+        sharing_people = [split for split in listed.values() if digits(split.phone) in on_bill]
+        sharing_na = [line for line in phone_na if digits(line.phone) in on_bill]
+    else:
+        sharing_people = list(listed.values())
+        sharing_na = phone_na
+    count = len(sharing_people) + len(sharing_na)
     if count == 0:
         return
     share = money(division.shared_pool / Decimal(count))
     division.share = share
     division.people = list(listed.values())
     division.na = final_na
+    sharing = {id(split) for split in sharing_people}
     for split in division.people:
-        split.share = share
-        split.total = money(split.equipment + split.services + split.one_time + share)
-    sharing = {id(line) for line in phone_na}
+        if id(split) in sharing:
+            split.share = share
+            split.total = money(split.equipment + split.services + split.one_time + share)
+        else:
+            split.share = money(0)
+            split.total = money(split.equipment + split.services + split.one_time)
+    sharing_na_ids = {id(line) for line in sharing_na}
     for line in division.na:
-        if id(line) in sharing:
+        if id(line) in sharing_na_ids:
             line.share = share
             line.total = money(line.equipment + line.services + line.one_time + share)
         else:

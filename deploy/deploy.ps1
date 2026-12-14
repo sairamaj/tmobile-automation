@@ -63,7 +63,9 @@ Ensure-Secret "fairline/approval-token" $env:APPROVAL_TOKEN_SECRET
 sam build
 if ($LASTEXITCODE -ne 0) { throw "sam build failed" }
 
-sam deploy --config-file samconfig.toml --region $Region --stack-name $StackName --parameter-overrides "SesSource=$SesSource" "OpenAIModel=$OpenAIModel"
+# EnableInbox is an S3 notification applied after the stack exists. An unchanged
+# template is still a successful deploy so that step can run.
+sam deploy --config-file samconfig.toml --region $Region --stack-name $StackName --no-fail-on-empty-changeset --parameter-overrides "SesSource=$SesSource" "OpenAIModel=$OpenAIModel"
 if ($LASTEXITCODE -ne 0) { throw "sam deploy failed" }
 
 $bucket = aws cloudformation describe-stacks --stack-name $StackName --region $Region --query "Stacks[0].Outputs[?OutputKey=='BucketName'].OutputValue" --output text

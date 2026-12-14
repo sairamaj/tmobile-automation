@@ -15,6 +15,7 @@ src/fairline/settings.py
 src/fairline/store.py
 src/fairline/summary.py
 src/fairline/tokens.py
+src/fairline/upload_phones.py
 src/fairline.egg-info/PKG-INFO
 src/fairline.egg-info/SOURCES.txt
 src/fairline.egg-info/dependency_links.txt
@@ -28,3 +29,4 @@ tests/test_samples.py
 tests/test_store.py
 tests/test_summary.py
 tests/test_tokens.py
+tests/test_upload_phones.py

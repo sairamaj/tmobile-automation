@@ -239,7 +239,8 @@ Participant split, after approve, one email per person including the primary:
 Warning, to the primary only:
 
 - The failure reason, or that this month was already handled
-- For `over_tolerance`, the difference
+- For `over_tolerance`, the difference, then the same per-line split as the proposal: each phone's equipment, services, one-time, share, and total, with that phone's charge lines listed under the row
+- For any other parsed bill that fails the check, including `unreadable`, that same per-line split. A blank phone is named `a line has no phone number` and shown as `(no phone)`
 - A statement that this month stops and will not be proposed again
 
 No warning contains the OpenAI key or an approval link.

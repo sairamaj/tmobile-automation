@@ -1,10 +1,12 @@
 from datetime import datetime, timezone
 
 from fairline.decision import apply_decision, handle_http
+from fairline.phones import digits, load_csv
 from fairline.mail import Message, Outbox
 from fairline.proposal import handle_event
 from fairline.store import get_status, list_details, list_summaries
 from fairline.tokens import sign
+from tests.conftest import install_people
 from tests.expected_bills import as_division, load_expected
 
 NOW = datetime(2025, 10, 24, 18, tzinfo=timezone.utc)
@@ -28,6 +30,7 @@ class Flaky:
 def _propose(stack, mailer, month, division):
     from fairline.aws import s3_client
 
+    install_people(stack, division)
     key = f"inbox/SummaryBill{month}.pdf"
     s3_client(stack).put_object(Bucket=stack.bucket, Key=key, Body=b"%PDF-1.4 bill")
 
@@ -60,7 +63,9 @@ def test_approve_writes_items_and_a_second_click_does_not_send(stack, clear_samp
     summary = list_summaries(table, "Oct2025")[0]
     assert summary["Total"] == "398.98"
     participants = [message for message in mailer.sent if message.kind == "participant"]
-    assert {message.to for message in participants} == {row[2] for row in __import__("fairline.phones", fromlist=["SAMPLE_FIXTURE"]).SAMPLE_FIXTURE}
+    saved = {digits(split.phone) for split in october.people}
+    expected = {row[2] for row in load_csv() if digits(row[1]) in saved}
+    assert {message.to for message in participants} == expected
     own = next(message for message in participants if message.to == "primary@example.com")
     assert "(971) 336-6819" not in own.body
     sent_after = len(mailer.sent)
@@ -105,3 +110,60 @@ def test_deny_stores_nothing_and_failed_send_notifies_primary(stack, clear_sampl
     assert saved.changed
     notices = [message for message in failing.sent if message.kind == "notice"]
     assert notices and "line4@example.com" in notices[0].body
+
+
+def test_decision_post_ignores_lambda_context(monkeypatch, tmp_path):
+    from fairline.settings import Settings
+
+    loaded = Settings(
+        region="us-west-2",
+        dynamodb_endpoint=None,
+        s3_endpoint=None,
+        bucket="fairline-test",
+        mail_outbox=str(tmp_path),
+        openai_model="gpt-4.1",
+        token_secret="secret",
+    )
+    monkeypatch.setattr("fairline.settings.load_settings", lambda: loaded)
+    monkeypatch.setattr("fairline.settings.resolve_runtime_secrets", lambda settings: settings)
+    page = handle_http(
+        {
+            "requestContext": {"http": {"method": "POST"}},
+            "body": "month=Jul2026&action=approve&token=nope",
+        },
+        type("Context", (), {"aws_request_id": "req-1"})(),
+    )
+    assert page["statusCode"] == 400
+    assert "malformed" in page["body"]
+
+
+def test_decision_post_decodes_api_gateway_form_body(monkeypatch, tmp_path):
+    import base64
+
+    from fairline.settings import Settings
+
+    loaded = Settings(
+        region="us-west-2",
+        dynamodb_endpoint=None,
+        s3_endpoint=None,
+        bucket="fairline-test",
+        mail_outbox=str(tmp_path),
+        openai_model="gpt-4.1",
+        token_secret="secret",
+    )
+    monkeypatch.setattr("fairline.settings.load_settings", lambda: loaded)
+    monkeypatch.setattr("fairline.settings.resolve_runtime_secrets", lambda settings: settings)
+    raw = base64.b64encode(
+        b"month=Jul2026&action=approve&token=Jul2026%7Capprove%7C1%7Cdeadbeef"
+    ).decode("ascii")
+    page = handle_http(
+        {
+            "requestContext": {"http": {"method": "POST"}},
+            "isBase64Encoded": True,
+            "headers": {"content-type": "application/x-www-form-urlencoded"},
+            "body": raw,
+        },
+        type("Context", (), {"aws_request_id": "req-2"})(),
+    )
+    assert page["statusCode"] == 400
+    assert "bad signature" in page["body"]

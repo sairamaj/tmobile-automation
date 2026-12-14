@@ -5,17 +5,17 @@ from fairline.aws import dynamodb_table, s3_client
 from fairline.check import Division, check_division
 from fairline.divide import divide
 from fairline.mail import default_mailer, proposal_message, warning_message
+from fairline.money import format_money
 from fairline.month import deadline, month_from_filename
-from fairline.phones import load, primary_of, validate
-from fairline.settings import Settings, load_settings, resolve_runtime_secrets
+from fairline.phones import digits, load, primary_of, validate
+from fairline.settings import Settings, ensure_settings
 from fairline.store import create_processing, get_status, mark_failed, mark_pending
-from fairline.summary import bill_text, include_unlisted_phones
+from fairline.summary import bill_text, include_unlisted_phones, summary_personal_charges
 from fairline.tokens import sign
 
 
 def handle_event(event, settings: Settings | None = None, divide_bill=None, mailer=None, now=None):
-    if settings is None:
-        settings = resolve_runtime_secrets(load_settings())
+    settings = ensure_settings(settings)
     divide_bill = divide_bill or _divide
     mailer = mailer or default_mailer(settings)
     now = now or datetime.now(timezone.utc)
@@ -61,11 +61,14 @@ def _handle_record(record, settings, divide_bill, mailer, now) -> dict:
         if not pdf.startswith(b"%PDF"):
             raise UnreadableBill("file is not a PDF")
         division = divide_bill(pdf, people, settings)
+        text = ""
         try:
-            include_unlisted_phones(division, people, bill_text(pdf))
+            text = bill_text(pdf)
+            include_unlisted_phones(division, people, text)
         except Exception as error:
             print(f"{month} could not read bill phones {_public(error)}")
-        result = check_division(division, people)
+        on_bill = set(summary_personal_charges(text)) if text else None
+        result = check_division(division, people, on_bill or None)
     except Exception as error:
         mark_failed(table, month, "unreadable")
         _delete(client, bucket, key)
@@ -81,7 +84,8 @@ def _handle_record(record, settings, divide_bill, mailer, now) -> dict:
             shown = f"{result.reason}: {result.detail}"
             print(f"{month} {shown}")
         difference = format_difference(result.difference) if result.reason == "over_tolerance" else None
-        _warn(mailer, month, primary, shown, difference)
+        breakdown = _failure_breakdown(month, division, people, result)
+        _warn(mailer, month, primary, shown, difference, breakdown)
         return {"month": month, "status": "failed", "reason": result.reason}
 
     pending_key = f"pending/{month}/bill.pdf"
@@ -134,11 +138,73 @@ def _safe_people(table):
         return []
 
 
-def _warn(mailer, month, primary, reason, difference) -> None:
+def _failure_breakdown(month, division, people, result) -> dict | None:
+    try:
+        return _warning_breakdown(division, people, result.difference)
+    except Exception as error:
+        print(f"{month} could not list line details {_public(error)}")
+        return None
+
+
+def _warning_breakdown(division, people, difference) -> dict:
+    by_key = {person.key: person for person in people}
+    rows = []
+    for split in division.people:
+        person = by_key.get(digits(split.phone))
+        phone = (person.phone if person else (split.phone or "")).strip() or "(no phone)"
+        rows.append(
+            {
+                "name": person.name if person else "",
+                "phone": phone,
+                "equipment": format_money(split.equipment),
+                "services": format_money(split.services),
+                "one_time": format_money(split.one_time),
+                "share": format_money(split.share),
+                "total": format_money(split.total),
+                "lines": [
+                    {
+                        "description": line.description,
+                        "amount": format_money(line.amount),
+                    }
+                    for line in split.lines
+                ],
+            }
+        )
+    na = []
+    for line in division.na:
+        item = {
+            "phone": (line.phone or "").strip(),
+            "equipment": format_money(line.equipment),
+            "services": format_money(line.services),
+            "one_time": format_money(line.one_time),
+            "share": format_money(line.share),
+            "total": format_money(line.total),
+            "lines": [
+                {
+                    "description": charge.description,
+                    "amount": format_money(charge.amount),
+                }
+                for charge in line.lines
+            ],
+        }
+        if line.description:
+            item["description"] = line.description
+        na.append(item)
+    return {
+        "bill_total": format_money(division.bill_total),
+        "shared_pool": format_money(division.shared_pool),
+        "share": format_money(division.share),
+        "difference": format_money(difference),
+        "people": rows,
+        "na": na,
+    }
+
+
+def _warn(mailer, month, primary, reason, difference, breakdown=None) -> None:
     if primary is None or not primary.email:
         print(f"{month} {reason} with no primary email")
         return
-    mailer.send(warning_message(month, primary.email, reason, difference))
+    mailer.send(warning_message(month, primary.email, reason, difference, breakdown))
 
 
 def _delete(client, bucket, key) -> None:

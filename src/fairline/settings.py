@@ -36,6 +36,13 @@ def load_settings() -> Settings:
     )
 
 
+def ensure_settings(value) -> Settings:
+    # Lambda calls handler(event, context). That context is not a Settings value.
+    if isinstance(value, Settings):
+        return value
+    return resolve_runtime_secrets(load_settings())
+
+
 def resolve_runtime_secrets(settings: Settings) -> Settings:
     token = settings.token_secret
     if not token and settings.approval_secret_id:

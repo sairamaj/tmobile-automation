@@ -15,18 +15,22 @@ Do not add the later tax breakdown.
 Do not add usage details that the bill says are for information only.
 The shared pool is the Plans total in that table, including the Account row.
 Taxes and fees inside Plans are already in that total.
-The Account row is not a person.
+The Account row is not a person and is not an NA line. Its Plans amount is
+already inside the shared pool.
 Every phone printed in THIS BILL SUMMARY must appear once.
 A listed phone goes in people. Any other phone goes in NA.
 Do not drop a phone because it is missing from the list.
 Do not put an unlisted phone in people.
-Divide the shared pool by every listed person plus every NA phone.
+Divide the shared pool only by phone numbers printed in THIS BILL SUMMARY.
 Round half a cent away from zero to the nearest cent.
-Give every listed person and every NA phone that same share, including a
-person with no personal charges, a line the bill marks removed, and a new
-phone that is not in the list.
-A charge with no phone goes to NA and does not receive a share. Use "" for
-that phone. Its share is 0.00.
+Give every phone printed in THIS BILL SUMMARY that same share, including a
+phone with no personal charges, a line the bill marks removed, and a phone
+that is not in the list.
+A person whose phone is not printed in THIS BILL SUMMARY still appears once.
+That person's equipment, services, one-time, and share are 0.00.
+Do not give that person a share of the pool.
+A charge with no phone, other than the Account row, goes to NA and does not
+receive a share. Use "" for that phone. Its share is 0.00.
 Equipment, Services, and One-time charges stay on the phone in that row.
 Those figures are already net of device promotions.
 An international roaming charge printed as a one-time charge stays on that phone.
@@ -38,6 +42,8 @@ Money fields are decimal strings with two digits, such as "21.89".
 Use "0.00" for a category that is not on the bill.
 Do not put device promotions in discounts. They are already inside Equipment.
 Return every listed phone exactly once, copied from the list.
+A phone number appears once in the whole result. A listed phone that is also
+printed on the bill, including a line marked removed, is one people row.
 """.strip()
 
 SCHEMA = {

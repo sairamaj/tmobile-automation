@@ -4,7 +4,7 @@ import socket
 import pytest
 
 from fairline.aws import ensure_bucket, ensure_table
-from fairline.phones import SAMPLE_FIXTURE, replace_all
+from fairline.phones import load_csv, replace_all
 from fairline.settings import load_settings
 from fairline.store import clear_month
 
@@ -32,8 +32,17 @@ def stack(tmp_path):
     settings = load_settings()
     ensure_table(settings)
     ensure_bucket(settings)
-    replace_all(ensure_table_table(settings), SAMPLE_FIXTURE)
+    replace_all(ensure_table_table(settings), load_csv())
     yield settings
+    replace_all(ensure_table_table(settings), load_csv())
+
+
+def install_people(stack, division) -> None:
+    from fairline.phones import digits
+
+    keys = {digits(person.phone) for person in division.people}
+    rows = [row for row in load_csv() if digits(row[1]) in keys]
+    replace_all(ensure_table_table(stack), rows)
 
 
 def ensure_table_table(settings):

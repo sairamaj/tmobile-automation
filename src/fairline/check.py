@@ -115,13 +115,20 @@ def na_total(division: Division):
     return money(total)
 
 
-def check_division(division: Division, people: list[Person]) -> CheckResult:
+def check_division(
+    division: Division,
+    people: list[Person],
+    bill_phones: set[str] | None = None,
+) -> CheckResult:
     expected = {person.key for person in people}
     seen: dict[str, PersonSplit] = {}
     for split in division.people:
         key = digits(split.phone)
+        shown = (split.phone or "").strip()
+        if not shown:
+            return _unreadable(division, "a line has no phone number")
         if len(key) != 10 or key not in expected or key in seen:
-            return _unreadable(division, f"phone {split.phone} is not in the phone list once")
+            return _unreadable(division, f"phone {shown} is not in the phone list once")
         seen[key] = split
     if set(seen) != expected:
         missing = sorted(expected - set(seen))
@@ -135,15 +142,36 @@ def check_division(division: Division, people: list[Person]) -> CheckResult:
             continue
         if len(key) != 10 or key in expected or key in seen_na:
             return _unreadable(division, f"phone {line.phone} could not be placed")
+        if bill_phones is not None and key not in bill_phones:
+            return _unreadable(division, f"phone {line.phone} is not on the bill")
         seen_na.add(key)
-    shares = {split.share for split in seen.values()}
+    shares: set = set()
+    for split in seen.values():
+        key = digits(split.phone)
+        if bill_phones is not None and key not in bill_phones:
+            if not _off_bill(split):
+                return _unreadable(division, f"phone {split.phone} is not on the bill")
+            continue
+        if bill_phones is None and _off_bill(split):
+            continue
+        shares.add(split.share)
     shares.update(line.share for line in division.na if digits(line.phone))
     if len(shares) != 1:
-        return _unreadable(division, "shares are not equal")
+        if shares or division.shared_pool != money(0):
+            return _unreadable(division, "shares are not equal")
     difference = _difference(division)
     if abs(difference) > TOLERANCE:
         return CheckResult(False, "over_tolerance", difference)
     return CheckResult(True, None, difference)
+
+
+def _off_bill(split: PersonSplit) -> bool:
+    return (
+        split.share == money(0)
+        and split.equipment == money(0)
+        and split.services == money(0)
+        and split.one_time == money(0)
+    )
 
 
 def _unreadable(division: Division, detail: str) -> CheckResult:

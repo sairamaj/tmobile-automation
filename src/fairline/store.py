@@ -159,6 +159,43 @@ def write_bill_items(table, month: str, breakdown: dict) -> None:
         )
 
 
+_STATUS_FIELDS = (
+    "Name",
+    "Type",
+    "Status",
+    "SourceKey",
+    "FailureReason",
+    "DecidedAt",
+    "ApprovedKey",
+    "BillTotal",
+    "PerLine",
+    "Difference",
+    "ProposalSentAt",
+    "DecisionDueAt",
+    "PendingKey",
+)
+
+
+def list_statuses(table) -> list[dict]:
+    names = {f"#a{index}": field for index, field in enumerate(_STATUS_FIELDS)}
+    items: list[dict] = []
+    start_key = None
+    while True:
+        kwargs = {
+            "KeyConditionExpression": Key("Name").eq("Bills")
+            & Key("Type").begins_with("Status_"),
+            "ProjectionExpression": ", ".join(names),
+            "ExpressionAttributeNames": names,
+        }
+        if start_key:
+            kwargs["ExclusiveStartKey"] = start_key
+        response = table.query(**kwargs)
+        items.extend(response.get("Items", []))
+        start_key = response.get("LastEvaluatedKey")
+        if not start_key:
+            return items
+
+
 def list_summaries(table, month: str) -> list[dict]:
     response = table.query(
         KeyConditionExpression=Key("Name").eq("Bills")
@@ -175,15 +212,30 @@ def list_details(table, month: str) -> list[dict]:
     return response.get("Items", [])
 
 
-def clear_month(table, month: str) -> None:
-    response = table.query(
-        KeyConditionExpression=Key("Name").eq("Bills")
-        & Key("Type").begins_with(f"Details_{month}")
-    )
-    for item in response.get("Items", []):
-        table.delete_item(Key={"Name": "Bills", "Type": item["Type"]})
+def clear_month(table, month: str) -> list[str]:
+    deleted = []
+    start_key = None
+    while True:
+        kwargs = {
+            "KeyConditionExpression": Key("Name").eq("Bills")
+            & Key("Type").begins_with(f"Details_{month}_"),
+        }
+        if start_key:
+            kwargs["ExclusiveStartKey"] = start_key
+        response = table.query(**kwargs)
+        for item in response.get("Items", []):
+            table.delete_item(Key={"Name": "Bills", "Type": item["Type"]})
+            deleted.append(item["Type"])
+        start_key = response.get("LastEvaluatedKey")
+        if not start_key:
+            break
     for kind in ("Status_", "Summary_"):
-        table.delete_item(Key={"Name": "Bills", "Type": f"{kind}{month}"})
+        type_name = f"{kind}{month}"
+        key = {"Name": "Bills", "Type": type_name}
+        if table.get_item(Key=key).get("Item"):
+            table.delete_item(Key=key)
+            deleted.append(type_name)
+    return deleted
 
 
 def _dump_na(line: NaLine) -> dict:

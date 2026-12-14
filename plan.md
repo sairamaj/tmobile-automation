@@ -131,7 +131,7 @@ Implement `mail.py` and `tokens.py`.
 
 When `MAIL_OUTBOX` is set, `mail.py` writes each message as a file in that directory and does not call SES. The file names the recipient and the kind: proposal, participant, or warning.
 
-Proposal mail goes to the primary and lists every person and NA, plus Approve and Deny links. Participant mail lists only that person's equipment, services, one-time lines, share, and total. Warning mail goes to the primary, has no approval link, and names the failure: `unreadable`, `over_tolerance`, `people_map`, or already handled.
+Proposal mail goes to the primary and lists every person and NA, plus Approve and Deny links. Each row also lists that phone's charge lines. Participant mail lists only that person's equipment, services, one-time lines, share, and total. Warning mail goes to the primary, has no approval link, and names the failure: `unreadable`, `over_tolerance`, `people_map`, or already handled. A warning for a parsed bill that fails the check, including `over_tolerance` and `unreadable`, includes the same per-line split as the proposal. A blank phone is shown as `(no phone)`.
 
 A link opens a page. Locally, `python -m fairline.local decide` performs that button. The token carries the month and the action, is signed with `APPROVAL_TOKEN_SECRET`, and expires at the deadline from step 1.
 

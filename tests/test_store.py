@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 from fairline.money import format_money
-from fairline.phones import SAMPLE_FIXTURE, Person
+from fairline.phones import Person, load_csv
 from fairline.store import (
     create_processing,
     get_status,
@@ -17,7 +17,7 @@ from tests.expected_bills import as_division, load_expected
 
 def test_summary_is_written_only_after_approval(table, clear_samples):
     month = "StoreTest"
-    people = [Person(*row) for row in SAMPLE_FIXTURE]
+    people = [Person(*row) for row in load_csv()]
     division = as_division(load_expected()["Oct2025"])
     now = datetime(2025, 10, 24, tzinfo=timezone.utc)
     assert create_processing(table, month, "inbox/SummaryBillStoreTest.pdf")

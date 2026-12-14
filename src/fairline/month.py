@@ -8,6 +8,11 @@ _DOWNLOADED = re.compile(
     rf"^({'|'.join(_MONTHS)}) (\d{{2}})BillSummary(\.pdf)?$",
     re.IGNORECASE,
 )
+_BILL_MONTH = re.compile(rf"^({'|'.join(_MONTHS)})\d{{4}}$")
+
+
+def is_bill_month(token: str) -> bool:
+    return _BILL_MONTH.fullmatch(token) is not None
 
 
 def month_from_filename(name: str) -> str | None:

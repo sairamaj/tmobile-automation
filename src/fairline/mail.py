@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 
 import boto3
@@ -24,10 +25,15 @@ class Outbox:
     def send(self, message: Message) -> None:
         safe_to = message.to.replace("@", "_at_").replace("/", "_")
         path = self.directory / f"{message.kind}-{message.month}-{safe_to}.txt"
-        path.write_text(
-            f"To: {message.to}\nSubject: {message.subject}\n\n{message.body}\n",
-            encoding="utf-8",
-        )
+        text = f"To: {message.to}\nSubject: {message.subject}\n\n{message.body}\n"
+        if (
+            message.kind != "proposal"
+            and path.exists()
+            and path.read_text(encoding="utf-8") != text
+        ):
+            stamp = sha256(message.body.encode("utf-8")).hexdigest()[:8]
+            path = self.directory / f"{message.kind}-{message.month}-{safe_to}-{stamp}.txt"
+        path.write_text(text, encoding="utf-8")
 
 
 class SesMailer:
@@ -62,31 +68,7 @@ def proposal_message(
     approve_url: str = "",
     deny_url: str = "",
 ) -> Message:
-    lines = [
-        f"Fairline proposal {month}",
-        f"T-Mobile total: {breakdown['bill_total']} | Grand total: {_distribution_total(breakdown)}",
-        f"Shared pool: {breakdown['shared_pool']}",
-        f"Share: {breakdown['share']}",
-        f"Difference: {breakdown['difference']}",
-        f"Deadline: {due}",
-        "",
-        "Name | Phone | Equipment | Services | One-time | Share | Total",
-    ]
-    for person in breakdown["people"]:
-        lines.append(_split_row(person.get("name", ""), person["phone"], person))
-    missing = [item for item in breakdown.get("na") or [] if not _blank_unmatched(item)]
-    for item in missing:
-        lines.append(_split_row("", _missing_phone(item), item))
-    if missing:
-        lines.append(
-            "Add each number marked not in phone list so that person can be emailed. "
-            "This split already gives that number the same share."
-        )
-    lines.append("")
-    lines.append(
-        f"Grand total: {_distribution_total(breakdown)} | T-Mobile total: {breakdown['bill_total']}"
-    )
-    lines.append("")
+    lines = [f"Fairline proposal {month}", *_account_lines(breakdown, deadline=due), ""]
     lines.append(f"Approve token: {breakdown['approve_token']}")
     lines.append(f"Deny token: {breakdown['deny_token']}")
     if approve_url:
@@ -102,6 +84,42 @@ def proposal_message(
         body="\n".join(lines),
         month=month,
     )
+
+
+def _account_lines(breakdown: dict, deadline: str | None = None) -> list[str]:
+    lines = [
+        f"T-Mobile total: {breakdown['bill_total']} | Grand total: {_distribution_total(breakdown)}",
+        f"Shared pool: {breakdown['shared_pool']}",
+        f"Share: {breakdown['share']}",
+        f"Difference: {breakdown['difference']}",
+    ]
+    if deadline is not None:
+        lines.append(f"Deadline: {deadline}")
+    lines.extend(["", "Name | Phone | Equipment | Services | One-time | Share | Total"])
+    for person in breakdown["people"]:
+        _append_split(lines, person.get("name", ""), person["phone"], person)
+    missing = [item for item in breakdown.get("na") or [] if not _blank_unmatched(item)]
+    for item in missing:
+        _append_split(lines, "", _missing_phone(item), item)
+    if missing:
+        lines.append(
+            "Add each number marked not in phone list so that person can be emailed. "
+            "This split already gives that number the same share."
+        )
+    lines.append("")
+    lines.append(
+        f"Grand total: {_distribution_total(breakdown)} | T-Mobile total: {breakdown['bill_total']}"
+    )
+    return lines
+
+
+def _append_split(lines: list[str], name: str, phone: str, item: dict) -> None:
+    lines.append(_split_row(name, phone, item))
+    for charge in item.get("lines") or []:
+        description = str(charge.get("description") or "").strip()
+        if not description:
+            continue
+        lines.append(f"  {description}: {format_money(charge.get('amount', '0.00'))}")
 
 
 def _distribution_total(breakdown: dict) -> str:
@@ -167,7 +185,13 @@ def participant_message(month: str, person: dict) -> Message:
     )
 
 
-def warning_message(month: str, to: str, reason: str, difference: str | None = None) -> Message:
+def warning_message(
+    month: str,
+    to: str,
+    reason: str,
+    difference: str | None = None,
+    breakdown: dict | None = None,
+) -> Message:
     lines = [f"Fairline stopped {month}", f"Reason: {reason}"]
     if reason == "over_tolerance" and difference is not None:
         lines.append(f"Difference: {difference}")
@@ -175,6 +199,9 @@ def warning_message(month: str, to: str, reason: str, difference: str | None = N
         lines.append("This month was already handled and will not be proposed again.")
     else:
         lines.append("This month stops and will not be proposed again.")
+    if breakdown:
+        lines.append("")
+        lines.extend(_account_lines(breakdown))
     return Message(
         kind="warning",
         to=to,

@@ -1,25 +1,34 @@
+import csv
 from dataclasses import dataclass
+from pathlib import Path
 
 from boto3.dynamodb.conditions import Key
 
-SAMPLE_FIXTURE = [
-    ("Jai", "(503) 333-8192", "primary@example.com", True),
-    ("Sou", "(971) 336-6813", "line2@example.com", False),
-    ("Praj", "(503) 901-4088", "line3@example.com", False),
-    ("Nee", "(971) 336-6819", "line4@example.com", False),
-    ("Nal", "(503) 332-1774", "line5@example.com", False),
-    ("Pra", "(971) 901-8671", "line6@example.com", False),
-    ("Line 7", "(971) 340-5485", "line7@example.com", False),
-    ("Him", "(971) 706-1998", "line8@example.com", False),
-    ("Sru", "(503) 442-2175", "line9@example.com", False),
-    ("Sri", "(971) 336-6816", "line10@example.com", False),
-    ("Sai", "(971) 678-2090", "line11@example.com", False),
-]
 
-LOCAL_FIXTURE = [
-    *SAMPLE_FIXTURE,
-    ("Line 12", "(503) 533-8673", "line12@example.com", False),
-]
+def local_csv_path() -> Path:
+    return Path(__file__).resolve().parents[2] / "phones.csv"
+
+
+def load_csv(path: Path | None = None) -> list[tuple[str, str, str, bool]]:
+    source = path or local_csv_path()
+    with source.open(newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        fields = {name.strip() for name in (reader.fieldnames or []) if name}
+        missing = [name for name in ("Name", "Phone", "Email", "Primary") if name not in fields]
+        if missing:
+            raise ValueError(f"{source} is missing columns: {', '.join(missing)}")
+        rows = []
+        for item in reader:
+            name = (item.get("Name") or "").strip()
+            phone = (item.get("Phone") or "").strip()
+            email = (item.get("Email") or "").strip()
+            if not name and not phone and not email:
+                continue
+            flag = (item.get("Primary") or "").strip().lower()
+            if flag not in {"true", "false"}:
+                raise ValueError(f"{source} Primary must be true or false for {name or phone}")
+            rows.append((name, phone, email, flag == "true"))
+    return rows
 
 
 def digits(phone: str) -> str:
@@ -42,7 +51,7 @@ class Person:
 
 
 def validate(people: list[Person]) -> str | None:
-    if not people or len(people) > 12:
+    if not people:
         return "people_map"
     if sum(1 for person in people if person.primary) != 1:
         return "people_map"

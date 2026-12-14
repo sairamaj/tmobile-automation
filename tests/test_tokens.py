@@ -115,6 +115,7 @@ def test_messages_keep_other_people_off_a_participant_note():
     assert "Grand total: 132.69 | T-Mobile total: 398.98" in proposal.body
     assert "Name | Phone | Equipment | Services | One-time | Share | Total" in proposal.body
     assert "Primary | (503) 333-8192 | 25.00 | 0.00 | 0.54 | 21.89 | 47.43" in proposal.body
+    assert "  International roaming: 0.54" in proposal.body
     assert "Line 4 | (971) 336-6819 | 29.17 | 0.00 | 0.00 | 21.89 | 51.06" in proposal.body
     assert "| (503) 555-0199 (not in phone list) | 10.00 | 0.00 | 1.00 | 23.20 | 34.20" in proposal.body
     assert "no phone (not in phone list)" not in proposal.body
@@ -122,6 +123,11 @@ def test_messages_keep_other_people_off_a_participant_note():
     own = participant_message("Oct2025", breakdown["people"][0])
     assert "47.43" in own.body
     assert "(971) 336-6819" not in own.body
-    warning = warning_message("Oct2025", "primary@example.com", "over_tolerance", "-1.06")
+    warning = warning_message("Oct2025", "primary@example.com", "over_tolerance", "-1.06", breakdown)
     assert "Approve token" not in warning.body
+    assert "Approve:" not in warning.body
     assert "-1.06" in warning.body
+    assert "Name | Phone | Equipment | Services | One-time | Share | Total" in warning.body
+    assert "Primary | (503) 333-8192 | 25.00 | 0.00 | 0.54 | 21.89 | 47.43" in warning.body
+    assert "  International roaming: 0.54" in warning.body
+    assert "This month stops and will not be proposed again." in warning.body

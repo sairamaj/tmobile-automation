@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fairline.aws import dynamodb_table, ensure_bucket, ensure_table, s3_client
 from fairline.decision import apply_decision
-from fairline.phones import LOCAL_FIXTURE, replace_all
+from fairline.phones import load_csv, local_csv_path, replace_all
 from fairline.proposal import handle_event
 from fairline.settings import load_settings, require_local
 from fairline.store import get_status
@@ -39,9 +39,10 @@ def main(argv=None) -> None:
         print(f"bucket {settings.bucket} ready")
         return
     if args.command == "seed":
-        replace_all(dynamodb_table(settings), LOCAL_FIXTURE)
-        primary = next(row for row in LOCAL_FIXTURE if row[3])
-        print(f"seeded {len(LOCAL_FIXTURE)} people, primary {primary[0]} {primary[2]}")
+        rows = load_csv()
+        replace_all(dynamodb_table(settings), rows)
+        primary = next(row for row in rows if row[3])
+        print(f"seeded {len(rows)} people from {local_csv_path().name}, primary {primary[0]} {primary[2]}")
         return
     if args.command == "put":
         _put(settings, args.pdf, args.key)
@@ -73,6 +74,7 @@ def _put(settings, pdf_path: str, key: str | None) -> None:
 
 
 def _once(settings) -> None:
+    replace_all(dynamodb_table(settings), load_csv())
     client = s3_client(settings)
     response = client.list_objects_v2(Bucket=settings.bucket, Prefix="inbox/")
     for item in response.get("Contents", []):

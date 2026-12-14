@@ -1,4 +1,5 @@
 boto3>=1.35
+botocore[crt]>=1.35
 openai>=1.60
 pypdf>=5
 tzdata

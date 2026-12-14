@@ -3,6 +3,7 @@ Name: fairline
 Version: 0.1.0
 Requires-Python: >=3.11
 Requires-Dist: boto3>=1.35
+Requires-Dist: botocore[crt]>=1.35
 Requires-Dist: openai>=1.60
 Requires-Dist: pypdf>=5
 Requires-Dist: tzdata

@@ -1,6 +1,8 @@
 services:
   dynamodb-local:
-    command: "-jar DynamoDBLocal.jar -sharedDb -optimizeDbBeforeStartup -dbPath ./data"
+    # -optimizeDbBeforeStartup duplicates rows on UpdateItem. DeleteItem then
+    # fails with InternalFailure: "Given key conditions were not unique."
+    command: "-jar DynamoDBLocal.jar -sharedDb -dbPath ./data"
     image: "amazon/dynamodb-local:latest"
     container_name: dynamodb-local
     networks:
